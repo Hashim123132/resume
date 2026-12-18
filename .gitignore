@@ -1,0 +1,57 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+.DS_Store
+node_modules/
+
+
+# Next.js
+.next/
+
+# React Router (legacy)
+/.react-router/
+
+# Build output
+/build/
+
+.agent/
+note.txt
+
+# Local Netlify folder
+.netlify
+
+/migrations/
+backend/
+res.txt
+indexnow-urls.json
+
+# Local-only marketing unsubscribe link generator
+scripts/generate-unsubscribe-url.mjs
+
+# Supabase local state
+supabase/.temp/
+
+# TS build cache
+tsconfig.tsbuildinfo
+
+# Netlify Edge Functions / Deno generated lockfile — stale copies break
+# edge-function bundling; let the build regenerate it.
+deno.lock
+
+# React Native mobile app - outside hackathon scope
+/mobile/
+
+# Android signing credentials
+*.jks
+*.keystore
+
+# Local AI coding tools and personal settings
+.qoder/
+
+# Local AI coding-agent instructions
+/.opencode/

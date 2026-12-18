@@ -1,0 +1,33 @@
+# RezLens
+> AI-powered resume analyzer & builder — check ATS scores, optimize content, and create professional resumes and cover letters. Built for students and fresh graduates. Free, end to end.
+
+## Core Tools
+- [Resume Builder](https://rezlens.app/resume-builder): WYSIWYG resume builder with LaTeX templates (Jake's Resume, Harvard, Yuan, Modern). Real-time preview, draft saving, and PDF export.
+- [Cover Letter Builder](https://rezlens.app/cover-letter-builder): Create professional cover letters with academic and corporate templates. Save drafts and export to PDF.
+- [Resume Templates](https://rezlens.app/templates): Browse ATS-friendly resume templates across modern, corporate, academic, and creative designs.
+- [Cover Letter Templates](https://rezlens.app/cover-letter-templates): Professional cover letter templates for academic, corporate, and creative job applications.
+- [AI Resume Analysis](https://rezlens.app/upload): Upload a PDF resume with a target job description to receive an ATS score (0-100), keyword analysis, and actionable feedback.
+- [Pricing](https://rezlens.app/pricing): Free tier (10 analyses/day) and premium plans.
+
+## Pages
+- [Home](https://rezlens.app/): Landing page with feature overview, template showcase, and sign-up CTA.
+- [Dashboard](https://rezlens.app/dashboard): View past analyses, resume scores, and saved drafts.
+- [About Us](https://rezlens.app/aboutus): Mission and background.
+- [Contact Us](https://rezlens.app/contactus): Contact form for feedback and support.
+- [Accessibility](https://rezlens.app/accessibility): Accessibility statement and WCAG 2.1 AA compliance details.
+- [FAQ](https://rezlens.app/faq): Frequently asked questions.
+- [Blog](https://rezlens.app/blog): Resume tips, ATS guides, and career advice articles.
+
+## Legal
+- [Privacy Policy](https://rezlens.app/privacy-policy): How RezLens collects, uses, and protects personal information.
+- [Terms of Service](https://rezlens.app/terms-of-service): Terms of service, user responsibilities, and policies.
+
+## Tech Stack
+- **Framework:** Next.js 16 (App Router), TypeScript 5.8
+- **Styling:** Tailwind CSS 4, Radix UI, class-variance-authority
+- **AI:** Google Gemini 2.0 Flash, Groq Llama 3.1-8B-Instant
+- **Backend:** Supabase (PostgreSQL, Auth, Storage), Netlify Functions + Edge Functions
+- **PDF:** pdfjs-dist, jspdf, html2canvas, pdf-parse
+- **Animation:** GSAP 3, ScrollTrigger, Lenis 1
+- **Deployment:** Netlify
+

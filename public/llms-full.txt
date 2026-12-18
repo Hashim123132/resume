@@ -1,0 +1,185 @@
+# RezLens — Full Site Context for LLMs
+
+> **Live:** https://rezlens.app
+> **Status:** Beta — 20+ signed-up users
+> **Tagline:** Free AI Resume Score & ATS Checker
+
+RezLens is an all-in-one AI-powered career toolkit for Pakistani students and fresh graduates in software engineering. Upload a resume to receive an instant ATS compatibility score, detailed keyword analysis, and actionable feedback. Use the built-in resume and cover letter builders with professional LaTeX templates to create polished application materials — all free, end to end.
+
+---
+
+## Site Structure
+
+### Public Pages (no auth required)
+
+| Route | Description |
+|---|---|
+| `/` | Landing page — GSAP hero animation, feature highlights, template showcase, pricing summary, footer |
+| `/aboutus` | About page — mission, background, and team |
+| `/accessibility` | Accessibility statement — WCAG 2.1 AA compliance, known limitations, feedback contact |
+| `/auth` | Sign in — email/password and Google OAuth via Supabase |
+| `/signup` | Registration — email/password with rate limiting via Netlify Edge Functions |
+| `/forgot-password` | Password reset request form |
+| `/reset-password` | Password reset action page |
+| `/pricing` | Pricing plans — free tier (10 analyses/day) and premium options |
+| `/templates` | Resume template gallery — browse Jake's Resume, Harvard, Yuan, Modern |
+| `/cover-letter-templates` | Cover letter template gallery — academic and corporate designs |
+| `/blog` | Blog listing — all articles |
+| `/blog/[slug]` | Individual blog post — dynamic route |
+| `/contactus` | Contact form — sends email via Resend |
+| `/faq` | Frequently asked questions |
+| `/privacy-policy` | Privacy policy — data collection, AI processing, third-party services, GDPR compliance |
+| `/terms-of-service` | Terms of service — user responsibilities, acceptable use |
+| `/payment-status` | Payment confirmation/status page |
+
+### Authenticated Pages (require login)
+
+| Route | Description |
+|---|---|
+| `/dashboard` | User dashboard — past analyses, resume scores, saved builder drafts |
+| `/upload` | Resume upload & analysis — upload PDF + job description, triggers AI analysis via Netlify Function |
+| `/resume/[id]` | Analysis results — ATS score (0-100), category badge, keyword breakdown, suggestions (dynamic route) |
+| `/resume-builder` | WYSIWYG resume builder — select template, fill sections, real-time LaTeX preview, save/export PDF |
+| `/cover-letter-builder` | Cover letter builder — academic or corporate template, real-time preview, save/export |
+| `/settings` | Account settings — manage profile, preferences |
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Framework | Next.js 16 (App Router) |
+| Language | TypeScript 5.8 |
+| Build Tool | Turbopack |
+| Styling | Tailwind CSS 4, Radix UI primitives, CVA, tailwind-merge |
+| Animation | GSAP 3 (ScrollTrigger), Lenis 1 (smooth scroll) |
+| Font | Geist Sans (via @fontsource/geist-sans) |
+| AI (Client) | Google Generative AI (Gemini 2.0 Flash) |
+| AI (Server) | Groq SDK (Llama 3.1-8B-Instant) — used in Netlify Functions for resume analysis |
+| Database | Supabase (PostgreSQL) |
+| Auth | Supabase Auth (email/password + Google OAuth) |
+| Storage | Supabase Storage (resume PDF uploads) |
+| Serverless | Netlify Functions (Node.js 20+, TypeScript) |
+| Edge | Netlify Edge Functions (Deno) — signup rate limiting |
+| PDF (Browser) | pdfjs-dist (text extraction), jspdf + html2canvas (builder PDF export) |
+| PDF (Server) | pdf-parse (text extraction from uploaded resumes), mammoth (DOCX support) |
+| State | Zustand (client-side state) |
+| File Upload | react-dropzone |
+| Notifications | sonner (toast notifications) |
+| Icons | lucide-react, react-icons |
+| Email | Resend (contact form), emailjs-com (alternative contact method) |
+| Analytics | Google Tag Manager, Google Analytics (GA4) |
+| Ads | Google AdSense |
+| Payment | Safepay (Pakistan payment gateway) |
+
+---
+
+## AI Analysis Flow
+
+1. User uploads a PDF resume and enters a target job title + job description on `/upload`
+2. Resumes are stored in Supabase Storage, text is extracted via pdf-parse (server) or pdfjs-dist (client)
+3. Netlify Function (`/netlify/functions/analyzeResume.ts`) sends extracted text + job description to Groq Llama 3.1 with a structured prompt
+4. Response includes: ATS score (0-100), score category (Strong / Good Start / Needs Work), keyword matches/gaps, section-by-section feedback, and improvement suggestions
+5. Results are stored in Supabase and displayed on `/resume/[id]`
+6. Users can improve individual sections via AI (`/netlify/functions/improveSection.ts`) and re-analyze (`/netlify/functions/improveResume.ts`)
+
+---
+
+## Environment Variables
+
+### Client-side (NEXT_PUBLIC_*)
+```
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+NEXT_PUBLIC_GOOGLE_AI_API_KEY
+NEXT_PUBLIC_GTM_ID
+NEXT_PUBLIC_API_URL
+NEXT_PUBLIC_APP_URL
+```
+
+### Server-side (Netlify Functions)
+```
+SUPABASE_URL
+SUPABASE_ANON_KEY
+SUPABASE_SERVICE_ROLE_KEY
+GEMINI_API_KEY
+GROQ_API_KEY
+ALLOWED_ORIGINS
+RESEND_API_KEY
+SAFEPAY_API_KEY
+SAFEPAY_WEBHOOK_SECRET
+FRONTEND_URL
+```
+
+---
+
+## Project Structure (Key Directories)
+
+```
+.
+├── app/                          # Next.js App Router
+│   ├── components/               # Reusable UI (Navbar, BottomBar, Sidebar, FileUploader, score components, etc.)
+│   │   └── ui/                   # Radix UI primitives (button, dialog, select, popover, etc.)
+│   ├── data/                     # Static data (templates.ts, blog/ article registry)
+│   ├── hooks/                    # Custom hooks (useUserUsage)
+│   ├── lib/                      # Utilities (supabaseClient, pdf helpers, toast, etc.)
+│   └── <page>/page.tsx           # Each route is a Next.js App Router page
+├── netlify/
+│   ├── functions/                # Serverless API (19 functions — analyze, improve, export, CRUD, etc.)
+│   │   └── lib/                  # Shared function utilities (supabase client, CORS, AI cost controller)
+│   └── edge-functions/           # Deno edge functions (signup-guard rate limiting)
+├── public/                       # Static assets (fonts, images, robots.txt, sitemap.xml, ads.txt)
+├── supabase/migrations/          # Database schema migrations (SQL)
+├── types/                        # TypeScript declaration files
+├── lib/                          # Shared libraries (signupProtection)
+├── package.json
+├── next.config.ts
+├── tsconfig.json
+└── postcss.config.mjs
+```
+
+---
+
+## API Endpoints (Netlify Functions)
+
+All functions are POST endpoints under `/.netlify/functions/`:
+
+| Function | Purpose |
+|---|---|
+| `analyzeResume` | Core AI analysis — sends resume text + job description to Groq |
+| `improveResume` | Re-analyze an improved/updated resume |
+| `improveSection` | Improve a specific section using AI |
+| `improveBuilderSection` | Improve builder draft section |
+| `updateResumeSection` | Update section content |
+| `confirmResume` | Analysis confirmation |
+| `deleteAllResumes` | Bulk resume deletion |
+| `getResumes` | Fetch saved resume analyses |
+| `uploadResume` | Resume PDF upload |
+| `export-pdf` | Server-side PDF export (Netlify) |
+| `usage` | Daily credit tracking |
+| `contact` | Contact form email (via Resend) |
+
+---
+
+## Blog Posts
+
+| Slug | Title |
+|---|---|
+| `/blog/resume-tips-2026` | 10 Resume Tips to Land Your Dream Job in 2026 |
+| `/blog/ai-resume-builder` | AI Resume Builder |
+| `/blog/cover-letter-vs-resume` | Cover Letter vs Resume |
+| `/blog/resume-mistakes` | Resume Mistakes |
+| `/blog/resume-no-experience` | Resume with No Experience |
+| `/blog/resume-formats` | Resume Formats — Which One is Right for You? |
+
+---
+
+## Key Design Decisions
+
+1. **Free tier constraint** — Every service (Supabase, Groq, Netlify) was chosen for its free tier viability. This ruled out a traditional MERN stack (no persistent server).
+2. **Dual AI providers** — Google Gemini for client-side tasks; Groq for server-side analysis (free API, fast inference).
+3. **PDF export split** — Desktop uses native `window.print`; mobile uses html2canvas + jsPDF since mobile browsers lack reliable print-to-PDF.
+4. **Theme support** — Dark/light/system via next-themes with Tailwind CSS v4 dark mode class strategy.
+5. **Auth** — Supabase Auth with email/password + Google OAuth. Signup rate-limited via Netlify Edge Function (Deno).
+6. **Analytics consent** — Cookie consent banner blocks GA4/AdSense until user accepts. GDPR Consent Mode v2 for EEA users.

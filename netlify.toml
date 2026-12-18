@@ -1,0 +1,40 @@
+[build]
+  publish = ".next"
+  command = "npm run build"
+
+# Inlined into the client bundle at build time (NEXT_PUBLIC_* vars are not
+# available at runtime). The .env file is gitignored, so this must live here
+# for production builds to include the GTM container.
+[build.environment]
+  NEXT_PUBLIC_GTM_ID = "GTM-MK43WMF2"
+
+# Local development config for `netlify dev`
+# Run it with: netlify dev
+# Then use localhost:3000 as normal
+[dev]
+  command = "npm run dev"
+  targetPort = 3000
+  port = 8888
+  autoLaunch = false
+  # Env vars loaded from root .env automatically
+
+[functions]
+  # Point Netlify at the functions folder
+  directory = "netlify/functions"
+  # Use esbuild to bundle TypeScript functions automatically
+  node_bundler = "esbuild"
+
+# Next.js runtime plugin — handles SSR, routing, image optimization
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+[[edge_functions]]
+  function = "signup-guard"
+  path = "/api/signup-guard"
+
+# Catch-all for API routes - route all /api/* to functions
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+  force = true
