@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "~/lib/supabaseClient";
@@ -10,7 +10,11 @@ import {
     FileEdit,
     Settings,
     Layout,
-    FileText
+    FileText,
+    FileUp,
+    Loader2,
+    Wand2,
+    LogIn
 } from "lucide-react";
 import {
     useResumeState,
@@ -18,16 +22,22 @@ import {
     ResumeForm,
     ResumePreview,
     AtsImportPanel,
+    AutoImprovePanel,
 } from "~/components/resume-builder";
 import { calculateResumeCompletion } from "~/lib/resumeCompletion";
 import { showInfo } from "~/lib/toast";
 import { useTheme } from "next-themes";
 import BottomBar from "~/components/BottomBar";
+import { AuthModal } from "~/components/auth";
 
 export default function ResumeBuilder() {
     const { theme, systemTheme } = useTheme();
     const currentTheme = theme === "system" ? systemTheme : theme;
     const router = useRouter();
+    const mobilePdfInputRef = useRef<HTMLInputElement>(null);
+    const [autoImproveOpen, setAutoImproveOpen] = useState(false);
+    const [authPromptOpen, setAuthPromptOpen] = useState(false);
+    const [authModalOpen, setAuthModalOpen] = useState(false);
 
 
     // Auth check removed - resume builder is now accessible without login
@@ -36,6 +46,7 @@ export default function ResumeBuilder() {
     const {
         user,
         isExporting,
+        isExtracting,
         isSaving,
         isDeleting,
         hasDraft,
@@ -50,6 +61,8 @@ export default function ResumeBuilder() {
         handlePdfUpload,
         handleSave,
         handleDelete,
+        persistGuestSnapshotNow,
+        syncAfterAuthentication,
         showExportModal,
         setShowExportModal,
         exportFileName,
@@ -83,6 +96,72 @@ export default function ResumeBuilder() {
         return calculateResumeCompletion(resumeState);
     }, [resumeState]);
 
+    // Direct Auto-Improve is available once the builder has real resume content
+    // (whether extracted from a PDF or entered manually). Analyzer imports show
+    // their own entry point inside AtsImportPanel, so avoid duplicating it here.
+    const hasMeaningfulResumeContent = useMemo(() => {
+        const pd = resumeState.personalDetails;
+        const hasSkills = Array.isArray(resumeState.skills)
+            ? resumeState.skills.length > 0
+            : Object.values(resumeState.skills || {}).some(
+                  items => Array.isArray(items) && items.length > 0
+              );
+        return !!(
+            pd.fullName?.trim() ||
+            pd.jobTitle?.trim() ||
+            pd.email?.trim() ||
+            pd.phone?.trim() ||
+            pd.location?.trim() ||
+            resumeState.summary?.trim() ||
+            resumeState.experiences.length ||
+            resumeState.education.length ||
+            resumeState.projects.length ||
+            hasSkills ||
+            resumeState.certifications?.length ||
+            resumeState.publications?.length ||
+            resumeState.awards?.length
+        );
+    }, [resumeState]);
+    const showDirectAutoImprove = !atsImport && hasMeaningfulResumeContent;
+    const isDark = currentTheme === "dark";
+
+    // Direct AI Auto-Improve requires an authenticated session. Guests keep
+    // using the builder normally and get a sign-in prompt from this action.
+    const handleOpenDirectAutoImprove = () => {
+        if (!user) {
+            setAuthPromptOpen(true);
+            return;
+        }
+        setAutoImproveOpen(true);
+    };
+
+    // Open the in-builder auth modal without leaving Resume Builder. Flush the
+    // debounced guest snapshot first and leave it intact for the whole flow.
+    const handleOpenAuthModal = () => {
+        persistGuestSnapshotNow();
+        setAuthPromptOpen(false);
+        setAuthModalOpen(true);
+    };
+
+    // Authentication completed without a page reload. Keep the exact resume
+    // state, synchronize the user, and continue with the action that started
+    // the flow.
+    const handleAuthModalSuccess = () => {
+        void syncAfterAuthentication();
+        setAuthModalOpen(false);
+        setAutoImproveOpen(true);
+    };
+
+    // Safety net for session hydration (or sign-in from another tab) while
+    // the auth modal is open: transition straight to the authenticated builder.
+    useEffect(() => {
+        if (user && authModalOpen) {
+            void syncAfterAuthentication();
+            setAuthModalOpen(false);
+            setAutoImproveOpen(true);
+        }
+    }, [user, authModalOpen, syncAfterAuthentication]);
+
     // Hand the current draft ID to /upload so the ATS analysis row can link
     // back to it. The draft must be saved (logged in) for the link to exist.
     const handleAnalyzeATS = () => {
@@ -106,6 +185,7 @@ export default function ResumeBuilder() {
                 <div className="hidden lg:block">
                     <ActionToolbar
                         isExporting={isExporting}
+                        isExtracting={isExtracting}
                         isSaving={isSaving}
                         isDeleting={isDeleting}
                         hasDraft={hasDraft}
@@ -148,6 +228,33 @@ export default function ResumeBuilder() {
                             </button>
                         </div>
                     </div>
+
+                    <input
+                        ref={mobilePdfInputRef}
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        className="hidden"
+                        onChange={handlePdfUpload}
+                        disabled={isExtracting}
+                        aria-hidden="true"
+                        tabIndex={-1}
+                    />
+                    <button
+                        type="button"
+                        onClick={() => mobilePdfInputRef.current?.click()}
+                        disabled={isExtracting}
+                        className={`mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg border text-sm font-bold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${currentTheme === "dark"
+                            ? "border-white/10 bg-white/5 text-white hover:bg-white/10"
+                            : "border-gray-200 bg-gray-50 text-gray-900 hover:bg-gray-100"
+                            }`}
+                    >
+                        {isExtracting ? (
+                            <Loader2 size={16} className="animate-spin text-indigo-500" />
+                        ) : (
+                            <FileUp size={16} className="text-indigo-500" />
+                        )}
+                        {isExtracting ? "Extracting..." : "Extract Your Resume"}
+                    </button>
                 </div>
 
                 <div className="flex-grow flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden pb-24 lg:pb-0">
@@ -159,6 +266,39 @@ export default function ResumeBuilder() {
                                 resumeState={resumeState}
                                 setResumeState={setResumeState}
                             />
+                        )}
+                        {showDirectAutoImprove && (
+                            <>
+                                <div className={`mb-6 rounded-xl border p-4 ${isDark ? "border-indigo-500/30 bg-indigo-500/10" : "border-indigo-300 bg-indigo-50"}`}>
+                                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                                        <div className="text-sm min-w-0">
+                                            <p className={`font-bold mb-1 ${isDark ? "text-indigo-300" : "text-indigo-800"}`}>
+                                                AI Auto-Improve
+                                            </p>
+                                            <p className={isDark ? "text-slate-300" : "text-gray-700"}>
+                                                Get AI suggestions to improve your resume&apos;s wording and structure. You review every change; nothing is saved until you click Save Draft.
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenDirectAutoImprove}
+                                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/20 transition-all shrink-0"
+                                        >
+                                            <Wand2 size={16} />
+                                            AI Auto-Improve
+                                        </button>
+                                    </div>
+                                </div>
+                                {user && (
+                                    <AutoImprovePanel
+                                        isOpen={autoImproveOpen}
+                                        onClose={() => setAutoImproveOpen(false)}
+                                        resumeState={resumeState}
+                                        setResumeState={setResumeState}
+                                        atsImport={null}
+                                    />
+                                )}
+                            </>
                         )}
                         <ResumeForm
                             resumeState={resumeState}
@@ -275,6 +415,52 @@ export default function ResumeBuilder() {
                     {/* Safe area padding for iOS */}
                     <div className="h-safe-area-inset-bottom" />
                 </nav>
+
+                {/* Sign-in prompt for direct AI Auto-Improve */}
+                {authPromptOpen && (
+                    <div
+                        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="auto-improve-auth-title"
+                    >
+                        <div className={`w-full max-w-sm rounded-2xl p-6 ${currentTheme === "dark" ? "bg-zinc-900 border border-white/10" : "bg-white border border-gray-200"} shadow-2xl`}>
+                            <div className="flex items-center gap-2 mb-3">
+                                <LogIn size={18} className="text-indigo-500" />
+                                <h3 id="auto-improve-auth-title" className={`text-lg font-bold ${currentTheme === "dark" ? "text-white" : "text-gray-900"}`}>
+                                    Sign in required
+                                </h3>
+                            </div>
+                            <p className={`text-sm mb-6 ${currentTheme === "dark" ? "text-slate-400" : "text-gray-600"}`}>
+                                AI Auto-Improve is available to signed-in users. Sign in below and continue right where you left off.
+                            </p>
+                            <div className="flex gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setAuthPromptOpen(false)}
+                                    className={`cursor-pointer flex-1 py-3 rounded-xl font-bold transition-all ${currentTheme === "dark" ? "bg-white/10 hover:bg-white/20 text-white" : "bg-gray-100 hover:bg-gray-200 text-gray-900"}`}
+                                >
+                                    Not now
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleOpenAuthModal}
+                                    className="cursor-pointer flex-1 py-3 rounded-xl font-bold text-center bg-indigo-600 hover:bg-indigo-700 text-white transition-all"
+                                >
+                                    Sign In
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* In-builder authentication (reuses the /auth and /signup forms) */}
+                <AuthModal
+                    open={authModalOpen}
+                    onClose={() => setAuthModalOpen(false)}
+                    onAuthenticated={handleAuthModalSuccess}
+                    onBeforeOAuth={persistGuestSnapshotNow}
+                />
 
                 {/* Mobile Export Modal */}
                 {showExportModal && (

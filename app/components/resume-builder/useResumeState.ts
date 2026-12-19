@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "~/lib/supabaseClient";
 import { extractTextFromPdf } from "~/lib/pdfTextExtractor";
@@ -10,10 +10,32 @@ import { defaultYuanResumeData } from "~/templates/yuan";
 import type { ResumeState, TemplateStrategy } from "~/templates/types";
 import { DEFAULT_FONT } from "~/templates/types";
 import { normalizeResumeState } from "~/lib/resumeState";
+import {
+    clearGuestResumeSnapshot,
+    readGuestResumeSnapshot,
+    writeGuestResumeSnapshot,
+} from "~/lib/resumeBuilderSnapshot";
 import { showSuccess, showError, showInfo } from "~/lib/toast";
 import { printElementAsPdf } from "~/lib/printPdf";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
+
+function resolveTemplate(templateId: string | null) {
+    // 1. Explicitly passed template ID
+    if (templateId && TEMPLATES[templateId]) {
+        return TEMPLATES[templateId];
+    }
+
+    // 2. Fallback: Parse gallery IDs to strategy IDs
+    if (templateId) {
+        if (templateId.includes("jake") || templateId.includes("modern-corporate")) return TEMPLATES.jake;
+        if (templateId.includes("aline") || templateId.includes("academic-standard")) return TEMPLATES.aline;
+        if (templateId.includes("yuan")) return TEMPLATES.yuan;
+    }
+
+    // 3. Default: Jake
+    return TEMPLATES.jake;
+}
 
 export function useResumeState() {
     const router = useRouter();
@@ -36,7 +58,18 @@ export function useResumeState() {
     const draftDataFromNav = navSnapshot.draftData;
     const draftIdFromNav = navSnapshot.draftId;
     const templateIdFromNav = navSnapshot.templateId;
-    const atsImport = navSnapshot.atsImport;
+
+    // Guest resume state is backed up in sessionStorage so it survives the
+    // trip through /auth. An explicit navigation payload (dashboard draft,
+    // template gallery, ATS import) always wins over the temporary snapshot.
+    const [pendingGuestSnapshot] = useState(() => readGuestResumeSnapshot());
+    const hasNavPayload = !!(
+        draftDataFromNav ||
+        draftIdFromNav ||
+        templateIdFromNav ||
+        navSnapshot.atsImport
+    );
+    const shouldRestoreGuestSnapshot = !!pendingGuestSnapshot && !hasNavPayload;
 
     useEffect(() => {
         if (typeof window !== 'undefined' && (window as any).__RESUME_NAV_STATE__) {
@@ -46,9 +79,13 @@ export function useResumeState() {
 
     const [user, setUser] = useState<any>(null);
     const [isExporting, setIsExporting] = useState(false);
+    const [isExtracting, setIsExtracting] = useState(false);
+    const isExtractingRef = useRef(false);
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [draftId, setDraftId] = useState<string | null>(draftIdFromNav || null);
+    const [templateId, setTemplateId] = useState<string | null>(templateIdFromNav);
+    const [atsImport, setAtsImport] = useState<any>(navSnapshot.atsImport ?? null);
 
     const [resumeState, setResumeState] = useState<ResumeState>((draftDataFromNav && normalizeResumeState(draftDataFromNav)) || {
         personalDetails: {
@@ -85,22 +122,113 @@ export function useResumeState() {
 
     const [sectionOrder, setSectionOrder] = useState<string[]>(draftDataFromNav?.sectionOrder || ['summary', 'experience', 'education', 'projects', 'skills']);
 
-    const activeTemplate = useMemo(() => {
-        // 1. Explicitly passed template ID
-        if (templateIdFromNav && TEMPLATES[templateIdFromNav]) {
-            return TEMPLATES[templateIdFromNav];
+    // Tracks builder content the user extracted or edited before authentication
+    // finished hydrating. The saved-draft loader must never replace this work.
+    // A restorable guest snapshot counts as unsaved work from the first render.
+    const hasUnsavedResumeRef = useRef(shouldRestoreGuestSnapshot);
+
+    // A restored snapshot stays pending until the signed-in user successfully
+    // saves it to their account. Only then may the temporary copy be cleared.
+    const restoredSnapshotPendingSaveRef = useRef(false);
+    const [snapshotRestoreComplete, setSnapshotRestoreComplete] = useState(!shouldRestoreGuestSnapshot);
+    const snapshotRestoreCompleteRef = useRef(!shouldRestoreGuestSnapshot);
+    const restoreAttemptedRef = useRef(false);
+    const skipNextTemplateSyncRef = useRef(false);
+    const userRef = useRef<any>(null);
+
+    // Only user-driven updates mark the builder dirty; internal loading and
+    // template defaults use the raw setters above.
+    const setResumeStateDirty: React.Dispatch<React.SetStateAction<ResumeState>> = useCallback(
+        (action: React.SetStateAction<ResumeState>) => {
+            hasUnsavedResumeRef.current = true;
+            setResumeState(action);
+        },
+        []
+    );
+
+    const setSectionOrderDirty: React.Dispatch<React.SetStateAction<string[]>> = useCallback(
+        (action: React.SetStateAction<string[]>) => {
+            hasUnsavedResumeRef.current = true;
+            setSectionOrder(action);
+        },
+        []
+    );
+
+    const activeTemplate = useMemo(() => resolveTemplate(templateId), [templateId]);
+
+    // Latest values used by the synchronous flush paths (page hide, navigation
+    // away, tab close) so the debounce cannot lose the final edit.
+    const latestSnapshotDataRef = useRef({
+        resumeState,
+        sectionOrder,
+        templateId: activeTemplate.id,
+        draftId,
+    });
+
+    useEffect(() => {
+        latestSnapshotDataRef.current = {
+            resumeState,
+            sectionOrder,
+            templateId: activeTemplate.id,
+            draftId,
+        };
+    }, [resumeState, sectionOrder, activeTemplate.id, draftId]);
+
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
+
+    const persistGuestSnapshotNow = useCallback(() => {
+        if (typeof window === "undefined") return;
+        if (!snapshotRestoreCompleteRef.current) return;
+        if (!hasUnsavedResumeRef.current) return;
+        if (userRef.current && !restoredSnapshotPendingSaveRef.current) return;
+
+        const latest = latestSnapshotDataRef.current;
+        writeGuestResumeSnapshot({
+            resumeState: normalizeResumeState(latest.resumeState) || latest.resumeState,
+            sectionOrder: latest.sectionOrder,
+            templateId: latest.templateId,
+            draftId: latest.draftId,
+        });
+    }, []);
+
+    // Called after the in-builder authentication modal reports success. The
+    // builder never unmounted, so the guest's resume is still in memory. If it
+    // contains unsaved work, treat its snapshot as awaiting an explicit cloud
+    // save: the debounce keeps updating it, and the saved-draft loader must not
+    // replace it until the user saves or deletes.
+    const syncAfterAuthentication = useCallback(async () => {
+        // Mark and persist synchronously so the builder can never drift back
+        // toward template defaults or draft hydration after authentication.
+        if (typeof window !== "undefined") {
+            if (!restoredSnapshotPendingSaveRef.current && hasUnsavedResumeRef.current) {
+                restoredSnapshotPendingSaveRef.current = true;
+            }
+            persistGuestSnapshotNow();
         }
 
-        // 2. Fallback: Parse gallery IDs to strategy IDs
-        if (templateIdFromNav) {
-            if (templateIdFromNav.includes("jake") || templateIdFromNav.includes("modern-corporate")) return TEMPLATES.jake;
-            if (templateIdFromNav.includes("aline") || templateIdFromNav.includes("academic-standard")) return TEMPLATES.aline;
-            if (templateIdFromNav.includes("yuan")) return TEMPLATES.yuan;
-        }
+        const { data } = await supabase.auth.getSession();
+        setUser(data.session?.user ?? null);
+    }, [persistGuestSnapshotNow]);
 
-        // 3. Default: Jake
-        return TEMPLATES.jake;
-    }, [templateIdFromNav]);
+    // Flush immediately when the tab is hidden/closed or the builder unmounts
+    // for client-side navigation (for example, the trip to /auth).
+    useEffect(() => {
+        const handlePageHide = () => persistGuestSnapshotNow();
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "hidden") persistGuestSnapshotNow();
+        };
+
+        window.addEventListener("pagehide", handlePageHide);
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+
+        return () => {
+            window.removeEventListener("pagehide", handlePageHide);
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            persistGuestSnapshotNow();
+        };
+    }, [persistGuestSnapshotNow]);
 
     // Load saved draft on mount (skip if draft loaded from navigation)
     useEffect(() => {
@@ -110,6 +238,12 @@ export function useResumeState() {
 
         const loadDraft = async () => {
             try {
+                // Authentication hydration (logged-out -> logged-in) re-runs this
+                // effect. Never replace resume content the user extracted or
+                // edited in the meantime; keep its draftId (null for fresh PDFs)
+                // so saving cannot update an unrelated draft.
+                if (hasUnsavedResumeRef.current) return;
+
                 // For logged-out users, load from localStorage
                 if (!user) {
                     const localData = localStorage.getItem('resume_draft');
@@ -135,6 +269,10 @@ export function useResumeState() {
                     return;
                 }
 
+                // Re-check after the async fetch: the user may have extracted or
+                // edited a resume while the request was in flight.
+                if (hasUnsavedResumeRef.current) return;
+
                 if (data) {
                     setDraftId(data.id);
                     if (data.resume_data) {
@@ -154,6 +292,10 @@ export function useResumeState() {
     // Update sectionOrder when template changes
     useEffect(() => {
         if (activeTemplate) {
+            if (skipNextTemplateSyncRef.current) {
+                skipNextTemplateSyncRef.current = false;
+                return;
+            }
             const supportedSections = activeTemplate.config.sections.filter(s => s !== 'personal');
             setSectionOrder(_prev => {
                 // Use the template's section order as canonical ordering
@@ -161,6 +303,63 @@ export function useResumeState() {
             });
         }
     }, [activeTemplate.id]);
+
+    // Restore a guest snapshot once on mount. This runs after the template
+    // section-order sync so the snapshot's saved order is preserved.
+    useEffect(() => {
+        if (restoreAttemptedRef.current) return;
+        restoreAttemptedRef.current = true;
+
+        if (!pendingGuestSnapshot || !shouldRestoreGuestSnapshot) {
+            snapshotRestoreCompleteRef.current = true;
+            setSnapshotRestoreComplete(true);
+            return;
+        }
+
+        const snapshot = pendingGuestSnapshot;
+        const nextTemplate = resolveTemplate(snapshot.templateId);
+        if (nextTemplate.id !== activeTemplate.id) {
+            // The restored template change would otherwise reset sectionOrder
+            // to the template's canonical order. Skip that sync once.
+            skipNextTemplateSyncRef.current = true;
+        }
+
+        setResumeState(normalizeResumeState(snapshot.resumeState) || snapshot.resumeState);
+        setSectionOrder(snapshot.sectionOrder);
+        setDraftId(snapshot.draftId);
+        setTemplateId(snapshot.templateId);
+        restoredSnapshotPendingSaveRef.current = true;
+        setSnapshotRestoreComplete(true);
+    }, [pendingGuestSnapshot, shouldRestoreGuestSnapshot, activeTemplate.id]);
+
+    // Only allow snapshot writes once the restored state has actually rendered,
+    // so the initial placeholder state can never overwrite the saved snapshot.
+    useEffect(() => {
+        snapshotRestoreCompleteRef.current = snapshotRestoreComplete;
+    }, [snapshotRestoreComplete]);
+
+    // Persist meaningful guest changes with a short debounce. Once authenticated,
+    // keep refreshing the snapshot only while a restored one awaits a cloud save.
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        if (!snapshotRestoreComplete) return;
+        if (!hasUnsavedResumeRef.current) return;
+        if (user && !restoredSnapshotPendingSaveRef.current) return;
+
+        const timer = window.setTimeout(() => {
+            persistGuestSnapshotNow();
+        }, 500);
+
+        return () => window.clearTimeout(timer);
+    }, [
+        resumeState,
+        sectionOrder,
+        activeTemplate.id,
+        draftId,
+        user,
+        snapshotRestoreComplete,
+        persistGuestSnapshotNow,
+    ]);
 
     // Check session - allow logged-out access
     useEffect(() => {
@@ -171,28 +370,40 @@ export function useResumeState() {
             // Data will be stored in localStorage for logged-out users
         };
         checkSession();
+
+        // Keep this page in sync when authentication happens without a reload
+        // (the in-builder auth modal) or when Google OAuth returns here with a
+        // session in the URL hash.
+        const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+            setUser(session?.user ?? null);
+        });
+
+        return () => listener.subscription.unsubscribe();
     }, []);
 
     // Load Jake default data
     useEffect(() => {
+        if (!snapshotRestoreComplete || restoredSnapshotPendingSaveRef.current) return;
         if (activeTemplate.id === 'jake' && resumeState.personalDetails.fullName === 'John Doe') {
             setResumeState(prev => ({ ...prev, ...defaultJakeResumeData as ResumeState }));
         }
-    }, [activeTemplate.id, resumeState.personalDetails.fullName]);
+    }, [activeTemplate.id, resumeState.personalDetails.fullName, snapshotRestoreComplete]);
 
     // Load Aline default data
     useEffect(() => {
+        if (!snapshotRestoreComplete || restoredSnapshotPendingSaveRef.current) return;
         if (activeTemplate.id === 'aline' && resumeState.personalDetails.fullName === 'John Doe') {
             setResumeState(prev => ({ ...prev, ...defaultAlineResumeData as ResumeState }));
         }
-    }, [activeTemplate.id, resumeState.personalDetails.fullName]);
+    }, [activeTemplate.id, resumeState.personalDetails.fullName, snapshotRestoreComplete]);
 
     // Load Yuan default data
     useEffect(() => {
+        if (!snapshotRestoreComplete || restoredSnapshotPendingSaveRef.current) return;
         if (activeTemplate.id === 'yuan' && resumeState.personalDetails.fullName === 'John Doe') {
             setResumeState(prev => ({ ...prev, ...defaultYuanResumeData as ResumeState }));
         }
-    }, [activeTemplate.id, resumeState.personalDetails.fullName]);
+    }, [activeTemplate.id, resumeState.personalDetails.fullName, snapshotRestoreComplete]);
 
 
 
@@ -372,14 +583,30 @@ export function useResumeState() {
 
     // PDF Upload
     const handlePdfUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
+        const input = event.target;
+        const file = input.files?.[0];
         if (!file) return;
+
+        if (isExtractingRef.current) {
+            input.value = "";
+            return;
+        }
+
+        const isPdfFile = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+        if (!isPdfFile) {
+            input.value = "";
+            showError("Please choose a PDF file.");
+            return;
+        }
+
+        isExtractingRef.current = true;
+        setIsExtracting(true);
 
         try {
             const text = await extractTextFromPdf(file);
             const parsed = parseResumeText(text);
 
-            setResumeState({
+            const extractedState = normalizeResumeState<ResumeState>({
                 personalDetails: {
                     fullName: parsed.personalDetails.fullName || '',
                     jobTitle: parsed.personalDetails.jobTitle || '',
@@ -393,11 +620,22 @@ export function useResumeState() {
                 education: parsed.education.length > 0 ? parsed.education : [],
                 skills: parsed.skills.length > 0 ? parsed.skills : [],
                 projects: parsed.projects.length > 0 ? parsed.projects : [],
-                certifications: parsed.certifications?.length > 0 ? parsed.certifications : []
+                certifications: parsed.certifications?.length > 0 ? parsed.certifications : [],
+                font: DEFAULT_FONT
             });
+
+            setResumeStateDirty(extractedState);
+            // Extracted content is a fresh resume: saving must create a new draft
+            // and any previous ATS analysis/import must no longer attach to it.
+            setDraftId(null);
+            setAtsImport(null);
             showInfo("Resume parsed! We've auto-filled details for you.");
-        } catch (err) {
-            showError("Failed to extract text from PDF.");
+        } catch (err: any) {
+            showError(err?.message || "Failed to extract text from PDF.");
+        } finally {
+            isExtractingRef.current = false;
+            setIsExtracting(false);
+            input.value = "";
         }
     };
 
@@ -448,6 +686,13 @@ export function useResumeState() {
                 if (data) setDraftId(data.id);
             }
 
+            // The restored guest resume now lives in the authenticated user's
+            // account, so the temporary tab-scoped copy is no longer needed.
+            if (restoredSnapshotPendingSaveRef.current) {
+                clearGuestResumeSnapshot();
+                restoredSnapshotPendingSaveRef.current = false;
+            }
+
             showSuccess("Draft saved successfully!");
         } catch (error: any) {
             showError(`Failed to save draft: ${error.message}`);
@@ -467,6 +712,11 @@ export function useResumeState() {
             // For logged-out users, delete from localStorage
             if (!user) {
                 localStorage.removeItem('resume_draft');
+                // The guest explicitly discarded this resume; do not let the
+                // temporary snapshot resurrect it on the next visit.
+                clearGuestResumeSnapshot();
+                restoredSnapshotPendingSaveRef.current = false;
+                hasUnsavedResumeRef.current = false;
                 setResumeState({
                     personalDetails: {
                         fullName: "John Doe",
@@ -513,6 +763,14 @@ export function useResumeState() {
                 .eq("user_id", user.id);
 
             if (error) throw error;
+
+            // Only clear the temporary snapshot when the deleted draft was the
+            // restored guest resume. An unrelated guest snapshot stays intact.
+            if (restoredSnapshotPendingSaveRef.current) {
+                clearGuestResumeSnapshot();
+                restoredSnapshotPendingSaveRef.current = false;
+            }
+            hasUnsavedResumeRef.current = false;
 
             // Reset to default state
             setDraftId(null);
@@ -561,20 +819,23 @@ export function useResumeState() {
     return {
         user,
         isExporting,
+        isExtracting,
         isSaving,
         isDeleting,
         hasDraft,
         draftId,
         resumeState,
-        setResumeState,
+        setResumeState: setResumeStateDirty,
         sectionOrder,
-        setSectionOrder,
+        setSectionOrder: setSectionOrderDirty,
         activeTemplate,
         atsImport,
         handleExportPDF,
         handlePdfUpload,
         handleSave,
         handleDelete,
+        persistGuestSnapshotNow,
+        syncAfterAuthentication,
         // Mobile export modal state
         showExportModal,
         setShowExportModal,

@@ -1,3 +1,10 @@
+
+# OS files
+.DS_Store
+
+# Dependencies
+node_modules/
+
 # Environment variables and secrets
 .env
 .env.*
@@ -5,10 +12,6 @@
 **/.env
 **/.env.*
 !**/.env.example
-
-.DS_Store
-node_modules/
-
 
 # Next.js
 .next/
@@ -18,16 +21,33 @@ node_modules/
 
 # Build output
 /build/
+dist/
+coverage/
+.turbo/
+.vercel/
 
+# Local agents and tools
 .agent/
+.opencode/
+.qoder/
+
+# React Native mobile app (excluded from this repository)
+/mobile/
+
+# Android signing credentials
+*.jks
+*.keystore
+
+# Local files
 note.txt
+res.txt
 
 # Local Netlify folder
 .netlify
 
+# Project-specific exclusions
 /migrations/
 backend/
-res.txt
 indexnow-urls.json
 
 # Local-only marketing unsubscribe link generator
@@ -36,22 +56,14 @@ scripts/generate-unsubscribe-url.mjs
 # Supabase local state
 supabase/.temp/
 
-# TS build cache
+# TypeScript build cache
 tsconfig.tsbuildinfo
 
-# Netlify Edge Functions / Deno generated lockfile — stale copies break
-# edge-function bundling; let the build regenerate it.
+# Netlify Edge Functions / Deno generated lockfile
 deno.lock
 
-# React Native mobile app - outside hackathon scope
-/mobile/
-
-# Android signing credentials
-*.jks
-*.keystore
-
-# Local AI coding tools and personal settings
-.qoder/
-
-# Local AI coding-agent instructions
-/.opencode/
+# Python generated files
+__pycache__/
+*.pyc
+.venv/
+venv/

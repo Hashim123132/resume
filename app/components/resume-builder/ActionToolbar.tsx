@@ -1,10 +1,12 @@
-import { Download, Save, Trash2, Loader2, FileSearch } from "lucide-react";
+import { useRef } from "react";
+import { Download, Save, Trash2, Loader2, FileSearch, FileUp } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { useTheme } from "next-themes";
 import { Button } from "~/components/ui/button";
 
 interface ActionToolbarProps {
     isExporting: boolean;
+    isExtracting: boolean;
     isSaving: boolean;
     isDeleting: boolean;
     hasDraft: boolean;
@@ -19,6 +21,7 @@ interface ActionToolbarProps {
 
 export function ActionToolbar({
     isExporting,
+    isExtracting,
     isSaving,
     isDeleting,
     hasDraft,
@@ -33,10 +36,11 @@ export function ActionToolbar({
     const { theme, systemTheme } = useTheme();
     const currentTheme = theme === "system" ? systemTheme : theme;
     const isDark = currentTheme === "dark";
+    const pdfInputRef = useRef<HTMLInputElement>(null);
 
     return (
         <div className={`h-14 border-b flex items-center px-6 justify-between shrink-0 ${isDark ? "border-white/5 bg-black" : "border-gray-200 bg-white"}`}>
-            <div className="flex items-center gap-6 flex-grow max-w-2xl">
+            <div className="flex items-center gap-6 flex-grow max-w-2xl min-w-0">
                 <div className="flex flex-col gap-1 w-full">
                     <div className="flex justify-between items-center mb-1">
                         <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-widest">Resume Completion</span>
@@ -51,7 +55,24 @@ export function ActionToolbar({
                 </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 shrink-0">
+                <Button
+                    type="button"
+                    onClick={() => pdfInputRef.current?.click()}
+                    disabled={isExtracting}
+                    variant="outline"
+                    size="sm"
+                    className="uppercase tracking-wider font-bold text-[11px]"
+                    title="Extract your resume from a PDF file"
+                >
+                    {isExtracting ? (
+                        <Loader2 size={14} className="animate-spin text-indigo-500" />
+                    ) : (
+                        <FileUp size={14} className="text-indigo-500" />
+                    )}
+                    {isExtracting ? "Extracting..." : "Extract Your Resume"}
+                </Button>
+
                 <Button
                     onClick={onExportPDF}
                     disabled={isExporting}
@@ -110,6 +131,17 @@ export function ActionToolbar({
                     </>
                 )}
             </div>
+
+            <input
+                ref={pdfInputRef}
+                type="file"
+                accept=".pdf,application/pdf"
+                className="hidden"
+                onChange={onPdfUpload}
+                disabled={isExtracting}
+                aria-hidden="true"
+                tabIndex={-1}
+            />
         </div>
     );
 }
