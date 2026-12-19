@@ -93,7 +93,12 @@ async function callProvider(
   }
 
   const { callGroq } = await import("./lib/improveBuilderSection-groq");
-  return callGroq(prompt, customKey?.apiKey);
+  return callGroq(
+    prompt,
+    customKey
+      ? { fundingSource: "user", userApiKey: customKey.apiKey }
+      : { fundingSource: "platform" }
+  );
 }
 
 const handler: Handler = async (event: HandlerEvent): Promise<HandlerResponse> => {

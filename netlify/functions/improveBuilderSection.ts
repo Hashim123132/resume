@@ -267,7 +267,12 @@ const handler: Handler = async (event: HandlerEvent): Promise<HandlerResponse> =
           // Nothing was sent to the provider, so the slot is still refundable.
           throw new DispatchNotStartedError("Groq provider is not configured");
         }
-        const groqResult = await callGroq(prompt, customApiKey);
+        const groqResult = await callGroq(
+          prompt,
+          hasCustomKey
+            ? { fundingSource: "user", userApiKey: customApiKey || "" }
+            : { fundingSource: "platform" }
+        );
         raw = groqResult.content;
         inputTokens = groqResult.inputTokens;
         outputTokens = groqResult.outputTokens;

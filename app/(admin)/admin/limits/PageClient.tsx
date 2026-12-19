@@ -31,15 +31,28 @@ export default function AdminLimitsPage() {
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [fallbackEnabled, setFallbackEnabled] = useState<boolean | null>(null);
+  const [fallbackPending, setFallbackPending] = useState<boolean | null>(null);
+  const [fallbackReason, setFallbackReason] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await adminApi.overview();
-      setData(res);
-      setDrafts({ daily: String(res.global.dailyLimit ?? ""), monthly: String(res.global.monthlyLimit ?? "") });
-    } catch (err: any) {
-      showError(err.message || "Failed to load global limits");
+      const [overview, limits] = await Promise.allSettled([adminApi.overview(), adminApi.limits()]);
+      if (overview.status === "fulfilled") {
+        setData(overview.value);
+        setDrafts({
+          daily: String(overview.value.global.dailyLimit ?? ""),
+          monthly: String(overview.value.global.monthlyLimit ?? ""),
+        });
+      } else {
+        showError(overview.reason?.message || "Failed to load global limits");
+      }
+      if (limits.status === "fulfilled") {
+        setFallbackEnabled(limits.value.limits?.groq_fallback_enabled ?? null);
+      } else {
+        showError(limits.reason?.message || "Failed to load Groq fallback status");
+      }
     } finally {
       setLoading(false);
     }
@@ -66,6 +79,33 @@ export default function AdminLimitsPage() {
       const res = await adminApi.setLimit({ period: pending.period, limit: pending.limit, reason: reason || undefined });
       showSuccess(`Global ${pending.period} limit is now ${fmt(res.newValue)}.`);
       setPending(null);
+      await load();
+    } catch (err: any) {
+      showError(err.detail ? `${err.message} (${err.detail})` : err.message || "Change rejected");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openFallbackConfirm = () => {
+    if (fallbackEnabled === null || loading || saving) return;
+    setFallbackReason("");
+    setFallbackPending(!fallbackEnabled);
+  };
+
+  const applyFallback = async () => {
+    if (fallbackPending === null) return;
+    const trimmed = fallbackReason.trim();
+    if (!trimmed) {
+      showError("Enter a reason for this change.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await adminApi.setGroqFallback({ enabled: fallbackPending, reason: trimmed });
+      setFallbackEnabled(res.newValue);
+      showSuccess(`Groq fallback is now ${res.newValue ? "ON" : "OFF"}.`);
+      setFallbackPending(null);
       await load();
     } catch (err: any) {
       showError(err.detail ? `${err.message} (${err.detail})` : err.message || "Change rejected");
@@ -151,6 +191,57 @@ export default function AdminLimitsPage() {
             </div>
           );
         })}
+
+        <div className={`rounded-2xl border p-6 lg:col-span-2 ${card}`}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold">Groq fallback</h2>
+              <p className={`mt-1 text-sm ${muted}`}>
+                When ON, RezLens-funded Groq requests may retry with the fallback API key after a transient primary-key
+                failure. Requests made with a user-supplied key never use RezLens fallback credentials.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {loading ? (
+                <Skeleton className="h-6 w-14" />
+              ) : (
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    fallbackEnabled
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : fallbackEnabled === false
+                        ? "bg-gray-500/10 text-gray-600 dark:text-gray-300"
+                        : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  {fallbackEnabled === null ? "Unavailable" : fallbackEnabled ? "ON" : "OFF"}
+                </span>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={fallbackEnabled === true}
+                aria-label="Groq fallback"
+                onClick={openFallbackConfirm}
+                disabled={loading || saving || fallbackEnabled === null}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  fallbackEnabled
+                    ? "border-indigo-500 bg-indigo-500"
+                    : "border-gray-300 bg-gray-200 dark:border-white/20 dark:bg-white/10"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    fallbackEnabled ? "translate-x-5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+          <p className={`mt-3 text-xs ${muted}`}>
+            Changes require confirmation and a reason, and are recorded in the admin audit log.
+          </p>
+        </div>
       </div>
 
       <Dialog open={!!pending} onOpenChange={(open) => !open && setPending(null)}>
@@ -169,6 +260,37 @@ export default function AdminLimitsPage() {
             </Button>
             <Button onClick={apply} disabled={saving}>
               {saving ? "Saving…" : "Confirm change"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={fallbackPending !== null} onOpenChange={(open) => !open && setFallbackPending(null)}>
+        <DialogContent className={t === "dark" ? "dark" : ""}>
+          <DialogHeader>
+            <DialogTitle>{fallbackPending ? "Enable" : "Disable"} Groq fallback?</DialogTitle>
+            <DialogDescription>
+              {fallbackPending
+                ? "RezLens-funded Groq requests may retry with the fallback API key when the primary key is rate-limited or temporarily unavailable."
+                : "RezLens-funded Groq requests will stop retrying with the fallback API key. User-supplied keys are never affected."}
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            placeholder="Reason (required, stored in the audit log)"
+            value={fallbackReason}
+            onChange={(e) => setFallbackReason(e.target.value)}
+          />
+          <p className={`text-xs ${muted}`}>
+            {fallbackReason.trim()
+              ? "This reason will be recorded with your admin identity."
+              : "A reason is required to change this setting."}
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setFallbackPending(null)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button onClick={applyFallback} disabled={saving || !fallbackReason.trim()}>
+              {saving ? "Saving…" : fallbackPending ? "Enable fallback" : "Disable fallback"}
             </Button>
           </DialogFooter>
         </DialogContent>

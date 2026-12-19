@@ -10,6 +10,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { corsHeadersFor, handleOptions } from "./lib/cors";
 import { maybeSendAfsAnalysisEmail } from "./lib/afsTrigger";
 import { isUserOwnedResumePath } from "./lib/storagePaths";
+import { withGroqFallback } from "./lib/groqFallback";
 import pdfParse from "pdf-parse";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB, matches mobile client limit
@@ -34,7 +35,8 @@ async function analyzeWithAI(
   provider: string,
   imageBuffer: Buffer | null,
   customApiKey?: string,
-  customProvider?: string
+  customProvider?: string,
+  isPlatformFunded = true
 ): Promise<{ content: string; inputTokens: number; outputTokens: number }> {
   const effectiveProvider = customApiKey && customProvider ? customProvider : provider;
 
@@ -112,11 +114,15 @@ async function analyzeWithAI(
       outputTokens: data.usage?.output_tokens || Math.ceil((data.content?.[0]?.text || "").length / 4),
     };
   } else {
-    const apiKey = customApiKey || process.env.GROQ_API_KEY;
-    const groq = new Groq({ apiKey });
-    const response = await groq.chat.completions.create({
-      model: "openai/gpt-oss-20b",
-      messages: [{ role: "user", content: prompt }],
+    const funding = isPlatformFunded
+      ? { fundingSource: "platform" as const }
+      : { fundingSource: "user" as const, userApiKey: customApiKey || "" };
+    const response = await withGroqFallback(funding, (apiKey) => {
+      const groq = new Groq({ apiKey });
+      return groq.chat.completions.create({
+        model: "openai/gpt-oss-20b",
+        messages: [{ role: "user", content: prompt }],
+      });
     });
 
     const usage = response.usage;
@@ -360,7 +366,14 @@ const handler: Handler = async (event: HandlerEvent): Promise<HandlerResponse> =
         if (!hasCustomKey && safeProvider === "gemini" && !(process.env.GEMINI_API_KEY || "").trim()) {
           throw new DispatchNotStartedError("Gemini provider is not configured");
         }
-        return analyzeWithAI(prompt, safeProvider, imageBuffer, customApiKey, hasCustomKey ? customKey.provider : undefined);
+        return analyzeWithAI(
+          prompt,
+          safeProvider,
+          imageBuffer,
+          customApiKey,
+          hasCustomKey ? customKey.provider : undefined,
+          !hasCustomKey
+        );
       },
     });
     if ("response" in quotaOutcome) return quotaOutcome.response;

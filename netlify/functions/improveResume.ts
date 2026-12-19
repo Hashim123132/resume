@@ -9,6 +9,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import mammoth from "mammoth";
 import pdf from "pdf-parse";
 import { isValidUUID, parseOwnedSupabaseStorageUrl } from "./lib/storagePaths";
+import { withGroqFallback } from "./lib/groqFallback";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -328,10 +329,15 @@ IMPORTANT: Ensure the JSON is valid. Escape all newlines as \\n within the strin
           inputTokens = data.usage?.input_tokens || 0;
           outputTokens = data.usage?.output_tokens || 0;
         } else {
-          const groq = new Groq({ apiKey: customApiKey || process.env.GROQ_API_KEY });
-          const completion = await groq.chat.completions.create({
-            model: "openai/gpt-oss-20b",
-            messages: [{ role: "user", content: prompt }],
+          const funding = hasCustomKey
+            ? { fundingSource: "user" as const, userApiKey: customApiKey || "" }
+            : { fundingSource: "platform" as const };
+          const completion = await withGroqFallback(funding, (apiKey) => {
+            const groq = new Groq({ apiKey });
+            return groq.chat.completions.create({
+              model: "openai/gpt-oss-20b",
+              messages: [{ role: "user", content: prompt }],
+            });
           });
           rawText = completion.choices[0]?.message?.content || "";
           inputTokens = completion.usage?.prompt_tokens || 0;
@@ -576,10 +582,15 @@ Return ONLY the improved resume content in Markdown. Do not include introductory
         if (!customApiKey && !process.env.GROQ_API_KEY) {
           throw new DispatchNotStartedError("Groq provider is not configured");
         }
-        const groq = new Groq({ apiKey: customApiKey || process.env.GROQ_API_KEY });
-        const completion = await groq.chat.completions.create({
-          model: "openai/gpt-oss-20b",
-          messages: [{ role: "user", content: prompt }],
+        const funding = hasCustomKey
+          ? { fundingSource: "user" as const, userApiKey: customApiKey || "" }
+          : { fundingSource: "platform" as const };
+        const completion = await withGroqFallback(funding, (apiKey) => {
+          const groq = new Groq({ apiKey });
+          return groq.chat.completions.create({
+            model: "openai/gpt-oss-20b",
+            messages: [{ role: "user", content: prompt }],
+          });
         });
         improvedContent = completion.choices[0]?.message?.content || "";
         inputTokens = completion.usage?.prompt_tokens || 0;

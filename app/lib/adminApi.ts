@@ -86,6 +86,13 @@ export interface Overview {
   recentAdminActivity: AuditEntry[];
 }
 
+export interface AdminLimits {
+  daily_request_limit: number;
+  monthly_request_limit: number;
+  groq_fallback_enabled: boolean;
+  updated_at: string;
+}
+
 export const adminApi = {
   overview: () => request<Overview>("adminOverview"),
 
@@ -118,13 +125,22 @@ export const adminApi = {
       { method: "POST", body: JSON.stringify(body) }
     ),
 
-  limits: () => request<{ limits: { daily_request_limit: number; monthly_request_limit: number; updated_at: string } | null }>("adminLimits"),
+  limits: () => request<{ limits: AdminLimits | null }>("adminLimits"),
 
   setLimit: (body: { period: Period; limit: number; reason?: string }) =>
     request<{ period: Period; oldValue: number | null; newValue: number }>("adminLimits", {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+
+  setGroqFallback: (body: { enabled: boolean; reason: string }) =>
+    request<{ setting: "groq_fallback_enabled"; oldValue: boolean | null; newValue: boolean; changed: boolean }>(
+      "adminLimits",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ setting: "groq_fallback_enabled", ...body }),
+      }
+    ),
 
   audit: (params: { page?: number; perPage?: number; target?: string } = {}) => {
     const qs = new URLSearchParams();

@@ -21,7 +21,7 @@ const handler: Handler = async (event: HandlerEvent): Promise<HandlerResponse> =
     if (event.httpMethod === "GET") {
       const { data, error } = await supabase
         .from("ai_system_settings")
-        .select("daily_request_limit, monthly_request_limit, updated_at")
+        .select("daily_request_limit, monthly_request_limit, groq_fallback_enabled, updated_at")
         .eq("id", true)
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -33,6 +33,36 @@ const handler: Handler = async (event: HandlerEvent): Promise<HandlerResponse> =
       body = JSON.parse(event.body || "{}");
     } catch {
       return adminJson(400, event, { error: "Invalid JSON body" });
+    }
+
+    if (body.setting === "groq_fallback_enabled") {
+      if (typeof body.enabled !== "boolean") {
+        return adminJson(400, event, { error: "enabled must be true or false" });
+      }
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
+      if (!reason) {
+        return adminJson(400, event, { error: "A reason is required to change Groq fallback" });
+      }
+
+      // The RPC locks the settings row, updates the flag, and writes the audit
+      // entry atomically. Provider keys never pass through this endpoint.
+      const { data, error } = await supabase.rpc("set_groq_fallback_enabled", {
+        p_enabled: body.enabled,
+        p_admin_id: auth.actor.id,
+        p_admin_email: auth.actor.email,
+        p_reason: reason,
+      });
+      if (error) {
+        return adminJson(400, event, { error: "Change rejected", detail: error.message });
+      }
+
+      const row: any = Array.isArray(data) ? data[0] : data;
+      return adminJson(200, event, {
+        setting: "groq_fallback_enabled",
+        oldValue: typeof row?.old_value === "boolean" ? row.old_value : null,
+        newValue: typeof row?.new_value === "boolean" ? row.new_value : body.enabled,
+        changed: row?.changed === true,
+      });
     }
 
     const period = body.period;
